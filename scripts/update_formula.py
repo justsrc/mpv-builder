@@ -324,11 +324,7 @@ def main() -> int:
         release_link = (
             f"https://github.com/{repo_name}/releases/tag/{args_typed.release_tag}"
         )
-        commit_message = (
-            f"Update {cask_token} cask to {version}\n\nAutomated update from {release_link}."
-        )
-        message = ["git", "commit", "-m", commit_subject, "-m", commit_message]
-        _ = run(message, cwd=tap_directory)
+        _ = run(["git", "commit", "-m", commit_subject], cwd=tap_directory)
         # The push runs with clone_env so the credential helper sees the tap
         # token in GH_TOKEN. The step's own GH_TOKEN is the workflow token for
         # this repository, which cannot write to the tap.
