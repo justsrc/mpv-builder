@@ -35,7 +35,7 @@ on:
         type: boolean
         default: false
     secrets:
-      HOMEBREW_TAP_TOKEN:
+      HOMEBREW_TAP_APP_PRIVATE_KEY:
         required: false
 
 permissions:
@@ -377,12 +377,23 @@ jobs:
           fi
           printf 'release_url=%s\n' "$release_url" >> "$GITHUB_OUTPUT"
 
+      - name: Mint Homebrew tap bot token
+        id: tap-token
+        if: ${{ steps.release.outputs.update_cask == 'true' }}
+        uses: ./.github/actions/homebrew-tap-token
+        with:
+          client-id: ${{ vars.HOMEBREW_TAP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}
+          tap-repo: ${{ vars.HOMEBREW_TAP_REPO }}
+
       - name: Update Homebrew cask
         id: tap
         if: ${{ steps.release.outputs.update_cask == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_TOKEN: ${{ steps.tap-token.outputs.token }}
+          TAP_BOT_NAME: ${{ steps.tap-token.outputs.bot-name }}
+          TAP_BOT_EMAIL: ${{ steps.tap-token.outputs.bot-email }}
           TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           CASK_CHANNEL: ${{ steps.release.outputs.kind }}

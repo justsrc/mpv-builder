@@ -57,6 +57,23 @@ its URL never changes.
 Install the rolling build with `brew install --cask mpv@nightly` after tapping
 `justsrc/tap`.
 
-The cask update needs `HOMEBREW_TAP_TOKEN` and is quietly skipped without it,
-rather than failing the run. It targets `justsrc/homebrew-tap` by default; set
-the `HOMEBREW_TAP_REPO` repository variable to use a different tap.
+Tap commits and PRs are authored by the `mpv-builder-bot` GitHub App, not by
+a personal account. The workflows mint a short-lived app token scoped to the
+tap and use it for both the push and the PR, so GitHub attributes both to the
+app bot. One-time setup under the `justsrc` account:
+
+1. Create a GitHub App named `mpv-builder-bot` (Settings → Developer settings
+   → GitHub Apps → New GitHub App), with homepage
+   `https://github.com/justsrc/mpv-builder`, webhooks disabled, and repository
+   permissions Contents: Read and write and Pull requests: Read and write.
+2. Install the app on `justsrc/homebrew-tap` only.
+3. Generate a private key and store its PEM as the
+   `HOMEBREW_TAP_APP_PRIVATE_KEY` secret in this repository; store the app's
+   Client ID as the `HOMEBREW_TAP_APP_CLIENT_ID` repository variable.
+4. Delete the old `HOMEBREW_TAP_TOKEN` secret and revoke its PAT; nothing
+   reads it anymore.
+
+Without the app credentials the cask update is quietly skipped, rather than
+failing the run. It targets `justsrc/homebrew-tap` by default; set the
+`HOMEBREW_TAP_REPO` repository variable to use a different tap (the app must
+be installed there too).

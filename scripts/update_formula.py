@@ -144,6 +144,22 @@ def write_output(name: str, value: str) -> None:
             _ = output.write(f"{name}={value}\n")
 
 
+def bot_identity() -> tuple[str, str]:
+    """Return the (name, email) the tap commit is authored with.
+
+    The workflows supply these from the GitHub App token, so both the commit
+    and the PR opened with that token are attributed to the app bot
+    (e.g. ``mpv-builder-bot[bot]``) rather than a personal account. A token
+    without an identity is a misconfiguration: refuse to commit instead of
+    silently falling back to whoever the token belongs to.
+    """
+    name = os.getenv("TAP_BOT_NAME", "").strip()
+    email = os.getenv("TAP_BOT_EMAIL", "").strip()
+    if not name or not email:
+        raise RuntimeError("TAP_BOT_NAME and TAP_BOT_EMAIL are required when TAP_TOKEN is set")
+    return name, email
+
+
 def format_nightly_version(metadata: _BuildMetadata) -> str:
     """Format a hyphenated nightly version string (e.g. '0.42.0-dev-20261109-gd9d402dc0').
 
@@ -215,9 +231,9 @@ def main() -> int:
     args = parser.parse_args()
     args_typed = cast(_UpdateFormulaArgs, cast(object, args))
 
-    token = os.getenv("HOMEBREW_TAP_TOKEN")
+    token = os.getenv("TAP_TOKEN")
     if not token:
-        print("HOMEBREW_TAP_TOKEN is not configured; skipping Homebrew update.")
+        print("Homebrew tap bot credentials are not configured; skipping Homebrew update.")
         return 0
 
     tap_repo = os.getenv("TAP_REPO") or "justsrc/homebrew-tap"
@@ -252,7 +268,7 @@ def main() -> int:
         # error message.
         #
         # `gh auth git-credential` serves GH_TOKEN from the environment, and
-        # GH_TOKEN outranks GITHUB_TOKEN, so the push uses the tap token
+        # GH_TOKEN outranks GITHUB_TOKEN, so the push uses the app bot token
         # rather than the workflow's own GITHUB_TOKEN.
         #
         # The empty credential.helper resets any helper inherited from the
@@ -310,13 +326,14 @@ def main() -> int:
         )
         branch_name = f"cask/{version}"
         _ = run(["git", "switch", "-c", branch_name], cwd=tap_directory)
-        _ = run(["git", "config", "user.name", "github-actions[bot]"], cwd=tap_directory)
+        bot_name, bot_email = bot_identity()
+        _ = run(["git", "config", "user.name", bot_name], cwd=tap_directory)
         _ = run(
             [
                 "git",
                 "config",
                 "user.email",
-                "github-actions[bot]@users.noreply.github.com",
+                bot_email,
             ],
             cwd=tap_directory,
         )
@@ -325,9 +342,10 @@ def main() -> int:
             f"https://github.com/{repo_name}/releases/tag/{args_typed.release_tag}"
         )
         _ = run(["git", "commit", "-m", commit_subject], cwd=tap_directory)
-        # The push runs with clone_env so the credential helper sees the tap
-        # token in GH_TOKEN. The step's own GH_TOKEN is the workflow token for
-        # this repository, which cannot write to the tap.
+        # The push runs with clone_env so the credential helper sees the app
+        # bot token in GH_TOKEN. The step's own GH_TOKEN is the workflow
+        # token for this repository, which cannot write to the tap. The same
+        # bot token creates the PR below, so the PR author is the bot too.
         _ = run(
             ["git", "push", "-u", "origin", branch_name],
             cwd=tap_directory,

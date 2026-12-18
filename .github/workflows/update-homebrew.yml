@@ -37,11 +37,21 @@ jobs:
           printf 'tag=%s\n' "$INPUT_TAG" >> "$GITHUB_OUTPUT"
           printf 'cask=%s\n' "$INPUT_CASK" >> "$GITHUB_OUTPUT"
 
+      - name: Mint Homebrew tap bot token
+        id: tap-token
+        uses: ./.github/actions/homebrew-tap-token
+        with:
+          client-id: ${{ vars.HOMEBREW_TAP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}
+          tap-repo: ${{ vars.HOMEBREW_TAP_REPO }}
+
       - name: Update Homebrew cask
         id: tap
         env:
           GH_TOKEN: ${{ github.token }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_TOKEN: ${{ steps.tap-token.outputs.token }}
+          TAP_BOT_NAME: ${{ steps.tap-token.outputs.bot-name }}
+          TAP_BOT_EMAIL: ${{ steps.tap-token.outputs.bot-email }}
           TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO }}
         run: |
           python3 scripts/update_formula.py \
