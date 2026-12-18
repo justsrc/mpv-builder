@@ -1,79 +1,86 @@
 # mpv macOS ARM64 builds
 
-This repository builds custom Apple Silicon mpv packages from the configured
-`ffmpeg_options` and `mpv_options` files. The nightly workflow checks mpv,
-mpv-build, FFmpeg, libass and libplacebo first, so it skips the build when none
-of those upstream revisions changed. Binaries target macOS 12, pinned by
-`MACOSX_DEPLOYMENT_TARGET` for the C and Objective-C halves and by
-`-Dswift-flags` for Swift, which does not read that variable.
+Automated, self-contained builds of `mpv` for Apple Silicon Macs (`arm64`, macOS 12+).
 
-`nightly.yml` publishes the rolling `nightly` prerelease. `release.yml` creates
-permanent versioned releases on demand. Both publish `mpv-macos-arm64.zip`,
-`SHA256SUMS.txt`, and `build-metadata.json`.
+## What's included
 
-The build pipeline updates the Homebrew Cask only after its release assets are
-published. `update-homebrew.yml` is a manual repair/resync workflow, so it
-cannot race or duplicate the build pipeline's cask update.
+Each release packages `mpv.app` with bundled dynamic libraries, Swift runtime libraries, and MoltenVK/Vulkan loader files:
 
-Scheduled runs are gated by the `mpv`, `mpv-build`, `ffmpeg`, `libass` and
-`libplacebo` revisions, all of which are pinned and recorded in the release
-body, so a given set of revisions always produces the same dependency tree.
-Because FFmpeg's master moves almost daily, most scheduled runs now rebuild
-rather than skip. Once a build is needed, the current `libdovi` and Cargo-C
-revisions choose exact caches: unchanged revisions are restored, while changed
-revisions are built once and saved for later runs.
+- **FFmpeg (`gpl` + `version3` + `nonfree`):** VideoToolbox/AudioToolbox hardware acceleration, `libfdk-aac`, AV1 (`dav1d`, `rav1e`, `svt-av1`, `aom`), `x264`, `x265`, `vpx`, `libjxl`, `libass`, `whisper`, `librubberband`, `libvmaf`, `libsrt`, `librist`, `libsmbclient`, `gnutls`, and more (see [`ffmpeg_options`](ffmpeg_options)).
+- **mpv features:** Cocoa/VideoToolbox-GL, `libplacebo`/MoltenVK, Dolby Vision (`libdovi`), VapourSynth, LuaJIT, JavaScript (`mujs`), `libarchive`, `dvdnav`, `cdda`, `sixel`, `caca`, `uchardet`, touchbar support, and manpages (see [`mpv_options`](mpv_options)).
 
-mpv builds with warnings as errors for C and ObjC. That goes in `c_args` and
-`objc_args`, not in meson's `--werror`. Since meson 1.12, `--werror` also hands
-the linker `-Wl,-fatal_warnings`, ld64 offers no way to turn that back off, and
-every link here warns that Homebrew's dylibs were built for a newer macOS than
-our 12.0 target. `--werror` fails the build over warnings that no code change
-can fix.
+## Installation
 
-`mpv_options` also passes `-Dobjc_link_args=-framework Foundation`. Upstream's
-`test/paths` executable links `osdep/path-mac.m`, which uses `NSAutoreleasePool`,
-and never declares a Foundation dependency. Their build only gets away with it by
-accident: meson passes `-Wl,-dead_strip_dylibs`, but their test objects still
-reference libavutil, so `libavutil.dylib` stays in the load command list and its
-own dependencies pull Foundation in at launch. We build FFmpeg statically, so
-libavutil is an archive with no load commands, nothing pulls Foundation in, and
-the test dies with `dyld: symbol not found in flat namespace`. If those libavutil
-references ever go away upstream, dead-stripping drops the dylib and their CI
-hits the same crash, so treat this as latent rather than fixed.
+### Homebrew (recommended)
 
-`objc_link_args` is the name that matters: meson links that test with the ObjC
-driver, because the `.m` object reaches the target through `extract_objects` and
-ObjC outranks C when meson picks a link language. Keep the flag either way. Our
-FFmpeg stays static, so it does the same work even after upstream fixes this.
+```sh
+brew tap justsrc/tap
+brew install --cask mpv@nightly
+```
 
-The unit suite runs before the app is bundled, and the bundled binary runs once,
-so a build that links cleanly but does not start still fails the run.
+### Direct download
 
-The cask lives in the tap. Each run rewrites only its `version` and
-`sha256` stanzas. Adding a channel means adding the cask to the tap first, 
-since nothing here creates one. The nightly cask pins no checksum, because 
-its URL never changes.
+Download `mpv-macos-arm64.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/justsrc/mpv-builder/releases), verify the archive, and extract `mpv.app`:
 
-Install the rolling build with `brew install --cask mpv@nightly` after tapping
-`justsrc/tap`.
+```sh
+shasum -a 256 -c SHA256SUMS.txt
+ditto -x -k mpv-macos-arm64.zip .
+```
 
-Tap commits and PRs are authored by the `mpv-builder-bot` GitHub App, not by
-a personal account. The workflows mint a short-lived app token scoped to the
-tap and use it for both the push and the PR, so GitHub attributes both to the
-app bot. One-time setup under the `justsrc` account:
+> [!NOTE]
+> `mpv.app` is ad-hoc signed (`codesign -s -`), not Apple-notarized, so browser downloads may require allowing the app in macOS Privacy & Security settings on first launch.
 
-1. Create a GitHub App named `mpv-builder-bot` (Settings → Developer settings
-   → GitHub Apps → New GitHub App), with homepage
-   `https://github.com/justsrc/mpv-builder`, webhooks disabled, and repository
-   permissions Contents: Read and write and Pull requests: Read and write.
-2. Install the app on `justsrc/homebrew-tap` only.
-3. Generate a private key and store its PEM as the
-   `HOMEBREW_TAP_APP_PRIVATE_KEY` secret in this repository; store the app's
-   Client ID as the `HOMEBREW_TAP_APP_CLIENT_ID` repository variable.
-4. Delete the old `HOMEBREW_TAP_TOKEN` secret and revoke its PAT; nothing
-   reads it anymore.
+## Workflows and releases
 
-Without the app credentials the cask update is quietly skipped, rather than
-failing the run. It targets `justsrc/homebrew-tap` by default; set the
-`HOMEBREW_TAP_REPO` repository variable to use a different tap (the app must
-be installed there too).
+All build workflows publish `mpv-macos-arm64.zip`, `SHA256SUMS.txt`, and `build-metadata.json`.
+
+| Workflow | Trigger | Purpose |
+| --- | --- | --- |
+| [`nightly.yml`](.github/workflows/nightly.yml) | Daily at `19:30 UTC` / manual | Updates the rolling `nightly` prerelease and `nightly` tag, then opens a tap PR for `Casks/mpv@nightly.rb`. |
+| [`release.yml`](.github/workflows/release.yml) | Manual (`workflow_dispatch`) | Builds a permanent release for a new tag `version` (fails if the tag exists). Updates `Casks/mpv.rb` only when `update_homebrew` is `true` and `draft` is `false`. |
+| [`update-homebrew.yml`](.github/workflows/update-homebrew.yml) | Manual (`workflow_dispatch`) | Resyncs `Casks/mpv@nightly.rb` (`nightly`) or `Casks/mpv.rb` (`release`) from an existing `release_tag` without rebuilding. |
+
+### Revision gating and caching
+
+- Scheduled [`nightly.yml`](.github/workflows/nightly.yml) runs compare `HEAD` for `mpv`, `mpv-build`, `ffmpeg`, `libass`, `libplacebo`, and `libdovi` ([`scripts/check_upstream.py`](scripts/check_upstream.py)) against the SHAs recorded in the current `nightly` release body. If none changed, the scheduled build is skipped; manual `workflow_dispatch` and [`release.yml`](.github/workflows/release.yml) runs always build.
+- Because `FFmpeg` master changes frequently, most scheduled runs trigger a rebuild.
+- `mpv`, `mpv-build`, `ffmpeg`, `libass`, `libplacebo`, and `libdovi` are pinned to the resolved commits during the build, while system dependencies in [`scripts/build_libdovi.sh`](scripts/build_libdovi.sh) install from current Homebrew bottles.
+- `libdovi` build artifacts are cached strictly by `libdovi_sha`; `cargo-c` resolves `HEAD`, uses a `cargo_c_sha` cache with prefix fallback, and reinstalls only when its tracked SHA changes.
+
+### Build verification
+
+Before publishing assets, CI runs:
+
+1. [`scripts/check_link_deps.py`](scripts/check_link_deps.py) to confirm all `-L` paths and `-l` libraries emitted by generated `.pc` files resolve.
+2. `meson test -C build` for mpv's unit tests.
+3. [`osxbundle.py`](osxbundle.py) (`otool -L` check) to fail if any unbundled external user library paths remain in `mpv.app`.
+4. `mpv.app/Contents/MacOS/mpv -v --no-config` as a runtime smoke test.
+5. An asset-state check in [`nightly.yml`](.github/workflows/nightly.yml) confirming every uploaded release asset reaches `uploaded`.
+
+## Homebrew tap automation
+
+Tap updates run through [`.github/actions/homebrew-tap-token`](.github/actions/homebrew-tap-token/action.yml) and [`scripts/update_formula.py`](scripts/update_formula.py):
+
+- The composite action mints a short-lived GitHub App installation token (`contents: write`, `pull-requests: write`) scoped to the tap repository and resolves `<bot-id>+<app-slug>[bot]@users.noreply.github.com`, attributing both the commit and PR to the app bot (`mpv-builder-bot` in this repository).
+- [`scripts/update_formula.py`](scripts/update_formula.py) verifies `mpv-macos-arm64.zip` against `SHA256SUMS.txt` and rewrites only `version` and `sha256` stanzas in an existing cask (`Casks/mpv@nightly.rb` or `Casks/mpv.rb`). Adding a channel requires creating its cask in the tap first.
+- Nightly casks use `sha256 :no_check` because the rolling `nightly` release reuses one asset URL; versioned casks pin the archive's SHA-256.
+- Because [`update-homebrew.yml`](.github/workflows/update-homebrew.yml) is manual-only and uses its own concurrency group, it does not trigger automatically alongside [`nightly.yml`](.github/workflows/nightly.yml) or [`release.yml`](.github/workflows/release.yml).
+
+### Repository configuration (forks or key rotation)
+
+> [!NOTE]
+> If either `HOMEBREW_TAP_APP_CLIENT_ID` or `HOMEBREW_TAP_APP_PRIVATE_KEY` is unset, tap updates skip with exit `0` instead of failing the workflow.
+
+| Name | Kind | Purpose |
+| --- | --- | --- |
+| `HOMEBREW_TAP_APP_CLIENT_ID` | Variable | GitHub App Client ID (`mpv-builder-bot` on `justsrc/mpv-builder`). |
+| `HOMEBREW_TAP_APP_PRIVATE_KEY` | Secret | PEM private key for the GitHub App. |
+| `HOMEBREW_TAP_REPO` | Variable (optional) | Target tap as `owner/repo` (defaults to `justsrc/homebrew-tap`). |
+
+To enable tap PRs on a fork, create your own GitHub App (app slugs are globally unique, and the action looks up the slug from your Client ID) with webhooks disabled and repository permissions **Contents: Read and write** and **Pull requests: Read and write**, install it on your tap repository, and configure the variable and secret above.
+
+## Build flag notes
+
+- **macOS 12 deployment target:** `MACOSX_DEPLOYMENT_TARGET=12.0` covers C, Objective-C, FFmpeg, and Rust (`libdovi`), while Swift requires `-Dswift-flags=-target arm64-apple-macosx12.0` in [`mpv_options`](mpv_options) because `swiftc` ignores `MACOSX_DEPLOYMENT_TARGET`.
+- **`-Dc_args` / `-Dobjc_args` instead of `--werror`:** Since Meson 1.12, `--werror` passes `-Wl,-fatal_warnings` to `ld64`. Homebrew bottles target newer macOS versions than 12.0, so every link emits deployment-target warnings that `ld64` cannot unsuppress once fatal warnings are enabled. Setting `-Werror` in `c_args` and `objc_args` (with `-Wno-error=deprecated -Wno-error=deprecated-declarations` for Objective-C) keeps compiler warnings fatal without failing linking.
+- **`-Dobjc_link_args=-framework Foundation -L/opt/homebrew/lib`:** Upstream `test/paths` links `osdep/path-mac.m` (`NSAutoreleasePool`) without declaring `Foundation`. Dynamic upstream builds only pass because `-Wl,-dead_strip_dylibs` retains `libavutil.dylib`, which pulls `Foundation` in transitively. Static FFmpeg builds lack that load command and crash at launch (`dyld: symbol not found in flat namespace`) unless `Foundation` is linked explicitly. `objc_link_args` is required because Meson selects the Objective-C linker driver when an `.m` object arrives via `extract_objects`; `-L/opt/homebrew/lib` exposes Homebrew libraries to that link step.
